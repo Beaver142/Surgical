@@ -1,0 +1,1030 @@
+{
+  "name": "Surgical — Content Plan Generator (Refactored)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generate-content-plan",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c14be30b-eb0b-4c70-a4ef-7d27f3d81582",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -2848,
+        176
+      ],
+      "webhookId": "content-plan-webhook",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'accepted', message: 'Content plan generation started', business_id: $json.body.business_id, scan_run_id: $json.body.scan_run_id }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "779af30b-daee-431b-820b-86f0dc3308c0",
+      "name": "Respond 202",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -2624,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "scan_runs",
+        "returnAll": false,
+        "limit": 1,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.body.scan_run_id }}"
+            }
+          ]
+        }
+      },
+      "id": "3250617e-5f07-4d33-ade6-cbe324849b24",
+      "name": "Get Scan Run",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -2624,
+        272
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "businesses",
+        "returnAll": false,
+        "limit": 1,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Webhook').first().json.body.business_id }}"
+            }
+          ]
+        }
+      },
+      "id": "bad8d3bb-d7ef-4de5-a267-063dc9cacae8",
+      "name": "Get Business",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -2400,
+        272
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "surgical_results",
+        "returnAll": true,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Get Scan Run').first().json.request_id }}"
+            }
+          ]
+        }
+      },
+      "id": "83bc2511-c639-4978-b6e3-d68c213b322b",
+      "name": "Get Scan Results",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -2176,
+        272
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "surgical_queries",
+        "returnAll": true,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Get Scan Run').first().json.request_id }}"
+            }
+          ]
+        }
+      },
+      "id": "86ea8250-50a3-4edc-b2c4-c703bfa4f038",
+      "name": "Get Queries",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1952,
+        272
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Categorize all queries by strategy\nconst queries = $input.all();\nconst scanRun = $('Get Scan Run').first().json;\nconst business = $('Get Business').first().json;\nconst scanResults = $('Get Scan Results').first().json;\nconst webhookData = $('Webhook').first().json;\n\nconst captura = [];\nconst ascensiune = [];\nconst sentiment = [];\nconst competitie = [];\n\nfor (const item of queries) {\n  const q = item.json;\n  if (q.mentions_business === 'none') {\n    captura.push({ id: q.id, text: q.query_text, query_type: q.query_type });\n  } else {\n    if (q.position_rank > 1) {\n      ascensiune.push({ id: q.id, text: q.query_text, position: q.position_rank, query_type: q.query_type });\n    }\n    if (q.sentiment !== 'positive' && q.sentiment !== 'Pozitiv') {\n      sentiment.push({ id: q.id, text: q.query_text, sentiment: q.sentiment, query_type: q.query_type });\n    }\n    if (q.position_rank > 1) {\n      competitie.push({ id: q.id, text: q.query_text, query_type: q.query_type });\n    }\n  }\n}\n\nconst totalQueries = queries.length;\nconst mentioned = queries.filter(i => i.json.mentions_business !== 'none').length;\nconst mentionRate = totalQueries > 0 ? Math.round((mentioned / totalQueries) * 10000) / 100 : 0;\nconst positions = queries.map(i => i.json.position_rank || 0).filter(p => p > 0);\nconst avgPosition = positions.length > 0 ? Math.round((positions.reduce((a, b) => a + b, 0) / positions.length) * 10) / 10 : 0;\nconst positiveCount = queries.filter(i => i.json.sentiment === 'positive' || i.json.sentiment === 'Pozitiv').length;\nconst sentimentRate = mentioned > 0 ? Math.round((positiveCount / mentioned) * 10000) / 100 : 0;\n\nconst distribution = captura.length > 35 ? 'heavy_captura' : captura.length > 20 ? 'balanced' : 'refinement';\n\nreturn [{\n  json: {\n    business,\n    scanRun,\n    scanResults,\n    webhookData,\n    categories: { captura, ascensiune, sentiment, competitie },\n    stats: {\n      total: totalQueries,\n      failed: captura.length,\n      low_position: ascensiune.length,\n      bad_sentiment: sentiment.length,\n      competition: competitie.length,\n      distribution\n    },\n    metrics: {\n      current_score: Math.round(scanResults.surgical_score || scanRun.surgical_score || 0),\n      current_mention_rate: mentionRate,\n      current_avg_position: avgPosition,\n      current_sentiment_rate: sentimentRate\n    },\n    allQueries: queries.map(i => i.json),\n    // OUTPUT AS OBJECT (not JSON string) for native Supabase insert\n    business_id: webhookData.body.business_id,\n    scan_run_id: webhookData.body.scan_run_id,\n    total_posts: 30,\n    captura_count: captura.length,\n    ascensiune_count: ascensiune.length,\n    sentiment_count: sentiment.length,\n    competitie_count: competitie.length,\n    current_score: Math.round(scanResults.surgical_score || scanRun.surgical_score || 0),\n    current_mention_rate: mentionRate,\n    current_avg_position: avgPosition,\n    current_sentiment_rate: sentimentRate,\n    status: 'generating'\n  }\n}];"
+      },
+      "id": "2fa55e40-3c56-4904-b8c0-b051311374ce",
+      "name": "Categorize Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1728,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "content_plans",
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": "business, scanRun, scanResults, webhookData, categories, stats, metrics, allQueries"
+      },
+      "id": "f8de6c9b-629c-406e-8670-d2774df2cfb7",
+      "name": "Insert Content Plan",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1504,
+        272
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build OpenAI prompt for 30-day calendar generation\nconst categorized = $('Categorize Queries').first().json;\nconst plan = $input.first().json;\nconst business = categorized.business;\nconst categories = categorized.categories;\nconst stats = categorized.stats;\nconst metrics = categorized.metrics;\n\nconst systemPrompt = `You are a content strategist for Surgical.AI. You create blog content calendars that make Romanian local businesses visible in AI chatbot responses.\n\nCRITICAL UNDERSTANDING:\n- Simple queries are answered from LLM training data — generic content won't help\n- Specific/complex queries trigger web search (RAG) — fresh, unique content gets cited\n- Every blog post must TARGET failed query keywords but be WRITTEN with a unique angle that forces RAG\n\nCONTENT RULES:\n1. Every post contains target query keywords naturally\n2. Every post has a unique angle no LLM has in training data\n3. Every post includes freshness signals: 2026, current month, \"actualizat\", seasonal refs\n4. Every post provides genuinely unique info: processes, exact numbers, behind-the-scenes, comparisons\n5. Natural Romanian — not keyword-stuffed SEO copy\n\nUNIQUE ANGLE TYPES:\n- Process/How-we-do-it: \"Cum preparam X — procesul pas cu pas\"\n- Comparison/Education: \"X vs Y — diferente si de ce conteaza\"\n- Behind-the-scenes: \"O zi in bucataria/atelierul nostru\"\n- Specific numbers: exact temperatures, measurements, timing\n- Supply chain: where ingredients/materials come from\n- Customer scenarios: \"Pentru aniversare / grup / copii / vegani\"\n- Seasonal/Dated: current month specials, seasonal ingredients\n- Myth-busting: \"3 greseli despre X pe care le fac toti\"\n- Staff expertise: qualifications, personal stories\n- Listicle with depth: \"Top 5 X — cu explicatii detaliate\"\n\nSTRATEGY DISTRIBUTION RULES:\n- CAPTURA (queries where business is NOT mentioned): highest priority, target these first\n- ASCENSIUNE (mentioned but not position 1): improve ranking\n- SENTIMENT (mentioned but not positive): improve perception\n- COMPETITIE (competitors mentioned, needs differentiation): stand out\n\nCONTENT TYPES TO USE:\n- pillar: comprehensive cornerstone content (2000+ words)\n- product_deep: deep dive into specific product/service\n- faq_page: frequently asked questions (reserve day 4)\n- local_context: local area, neighborhood, city content\n- listicle: numbered list articles\n- reputation: reviews, testimonials, awards\n- differentiation: what makes the business unique\n- process_bts: behind the scenes, processes\n- guide: how-to guides\n- seasonal: seasonal/timely content\n- comparison: vs articles, comparisons\n- event_hook: tied to events, holidays, occasions\n\nPILLAR CATEGORIES:\n- identitate: who the business is\n- specialitati: what they offer\n- reputatie: why they're trusted\n- local: local relevance\n- autoritate: expertise and authority\n\nPRIORITY LEVELS:\n- CRITICA: must publish, targets completely failed queries\n- RIDICATA: high impact, improves position or sentiment\n- MEDIE: supporting content, reinforcement\n\nIMPORTANT: Return VALID JSON only. No markdown, no code blocks.`;\n\nconst capturaList = categories.captura.map(q => `  - \"${q.text}\" (type: ${q.query_type})`).join('\\n');\nconst ascensiuneList = categories.ascensiune.map(q => `  - \"${q.text}\" (position: ${q.position}, type: ${q.query_type})`).join('\\n');\nconst sentimentList = categories.sentiment.map(q => `  - \"${q.text}\" (sentiment: ${q.sentiment}, type: ${q.query_type})`).join('\\n');\nconst competitieList = categories.competitie.map(q => `  - \"${q.text}\" (type: ${q.query_type})`).join('\\n');\n\nconst userPrompt = `Generate a 30-day blog content calendar for this business:\n\nBUSINESS INFO:\n- Name: ${business.name}\n- Niche: ${business.niche}\n- Target Market: ${business.target_market}\n- Ideal Client: ${business.ideal_client || 'N/A'}\n- Competition: ${business.competition || 'N/A'}\n- Website: ${business.website || 'N/A'}\n\nCURRENT METRICS:\n- Surgical Score: ${metrics.current_score}/100\n- Mention Rate: ${metrics.current_mention_rate}%\n- Average Position: ${metrics.current_avg_position}\n- Sentiment Rate: ${metrics.current_sentiment_rate}%\n\nQUERY ANALYSIS (${stats.total} total queries tested):\n- Failed queries (NOT mentioned): ${stats.failed}\n- Low position (mentioned but not #1): ${stats.low_position}\n- Bad sentiment: ${stats.bad_sentiment}\n- High competition: ${stats.competition}\n- Distribution type: ${stats.distribution}\n\nFAILED QUERIES (CAPTURA - highest priority):\n${capturaList || '  (none)'}\n\nLOW POSITION QUERIES (ASCENSIUNE):\n${ascensiuneList || '  (none)'}\n\nBAD SENTIMENT QUERIES (SENTIMENT):\n${sentimentList || '  (none)'}\n\nHIGH COMPETITION QUERIES (COMPETITIE):\n${competitieList || '  (none)'}\n\nINSTRUCTIONS:\n1. Create exactly 30 calendar entries (day 1-30)\n2. Day 4 MUST be an FAQ page (content_type: faq_page)\n3. Prioritize CAPTURA queries first (they represent zero visibility)\n4. Each post should target 1-3 related queries\n5. Use varied content types and unique angles\n6. Include key_phrases extracted from target queries\n7. Set realistic word_count_target (800-1500 for most, 2000+ for pillars)\n8. Include freshness_signals suggestions for each post\n\nReturn a JSON object with this exact structure:\n{\n  \"calendar\": [\n    {\n      \"day\": 1,\n      \"title\": \"Article title in Romanian\",\n      \"slug\": \"article-slug-in-romanian\",\n      \"unique_angle\": \"Why this angle is unique and will trigger RAG\",\n      \"strategy\": \"captura|ascensiune|sentiment|competitie\",\n      \"content_type\": \"pillar|product_deep|faq_page|local_context|listicle|reputation|differentiation|process_bts|guide|seasonal|comparison|event_hook\",\n      \"priority\": \"CRITICA|RIDICATA|MEDIE\",\n      \"pillar\": \"identitate|specialitati|reputatie|local|autoritate\",\n      \"target_queries\": [{\"id\": \"uuid\", \"text\": \"query text\"}],\n      \"key_phrases\": [\"phrase1\", \"phrase2\"],\n      \"word_count_target\": 1000,\n      \"freshness_signals\": [\"2026\", \"februarie\", \"actualizat\"]\n    }\n  ]\n}`;\n\nconst requestBody = JSON.stringify({\n  model: 'gpt-4o',\n  messages: [\n    { role: 'system', content: systemPrompt },\n    { role: 'user', content: userPrompt }\n  ],\n  temperature: 0.7,\n  max_tokens: 8000,\n  response_format: { type: 'json_object' }\n});\n\nreturn [{\n  json: {\n    requestBody,\n    planId: plan.id,\n    business,\n    categories,\n    stats,\n    metrics\n  }\n}];"
+      },
+      "id": "766b5582-bd18-45ce-af01-38b658d5a050",
+      "name": "Prep Calendar Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1280,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {}
+      },
+      "id": "fb896ffc-c89a-48fa-8ecb-6e83fe181f74",
+      "name": "Generate Calendar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -1056,
+        272
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "Z05bpD6zp0H4ywVR",
+          "name": "OpenAi account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the calendar response and split into individual items\nconst response = $input.first().json;\nconst prevData = $('Prep Calendar Prompt').first().json;\n\nlet calendarData;\ntry {\n  const content = response.choices[0].message.content;\n  calendarData = JSON.parse(content);\n} catch (e) {\n  throw new Error('Failed to parse calendar JSON from OpenAI: ' + e.message);\n}\n\nconst calendar = calendarData.calendar || calendarData.entries || calendarData;\n\nif (!Array.isArray(calendar) || calendar.length === 0) {\n  throw new Error('Calendar is empty or not an array');\n}\n\n// Calculate publish dates starting from tomorrow\nconst startDate = new Date();\nstartDate.setDate(startDate.getDate() + 1);\n\n// Return each calendar entry as a separate item for Split In Batches\nreturn calendar.map((entry, index) => {\n  const publishDate = new Date(startDate);\n  publishDate.setDate(publishDate.getDate() + index);\n  const dateStr = publishDate.toISOString().split('T')[0];\n  \n  return {\n    json: {\n      ...entry,\n      day_number: entry.day || index + 1,\n      publish_date: dateStr,\n      planId: prevData.planId,\n      business: prevData.business,\n      business_id: prevData.business.id,\n      categories: prevData.categories,\n      stats: prevData.stats,\n      metrics: prevData.metrics\n    }\n  };\n});"
+      },
+      "id": "0b13b5d0-a2b9-4a1e-984d-665784330f0f",
+      "name": "Parse Calendar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -832,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "eceaff20-39db-4e42-92c1-a285b582e752",
+      "name": "Split In Batches",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -608,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 3
+      },
+      "id": "367e4d74-74af-49f0-a325-0719b2482b4e",
+      "name": "Wait 3s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -384,
+        80
+      ],
+      "webhookId": "59ab462a-2789-4e27-938b-8865f5d4189f"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the article generation prompt for the current calendar entry\nconst entry = $input.first().json;\nconst business = entry.business;\n\nconst systemPrompt = `You write blog posts for Romanian local businesses that are designed to be cited by AI chatbots.\n\nARTICLE STRUCTURE:\n1. TITLE (H1): primary keywords + business name + city/market, compelling and specific\n2. ANSWER CAPSULE (first paragraph, 120-180 chars): Direct factual statement. This is what ChatGPT extracts. Must contain: business name, key descriptor, location/market info.\n   Example: \"La Prato, pe strada Michael Weiss in centrul Brasovului, pastele sunt facute in casa zilnic din ingrediente importate din Toscana, o traditie din 2008.\"\n3. H2 SECTIONS: Each H2 rephrases one target query as a compelling subheading. 2-3 paragraphs per H2.\n4. AUTHORITY SIGNALS (min 3): years active, review counts, awards, specific numbers, unique processes\n5. FRESHNESS SIGNALS (min 2): 2026, current season, \"actualizat\", something current\n6. NAP BLOCK at end: Business Name, Address/Website, Phone/Contact\n\nRULES:\n- Natural Romanian, not SEO robotic language\n- Target query keywords MUST appear naturally in text\n- Every paragraph must have specific unique information\n- Max 4 sentences per paragraph\n- No negative mentions of competitors\n- Generate valid HTML (h1, h2, p tags)\n- Include schema.org Article + LocalBusiness JSON-LD\n\nIMPORTANT: Return VALID JSON only. No markdown, no code blocks.`;\n\nconst targetQueriesText = (entry.target_queries || []).map(q => `- \"${q.text}\"`).join('\\n');\nconst keyPhrasesText = (entry.key_phrases || []).join(', ');\nconst freshnessText = (entry.freshness_signals || ['2026', 'actualizat']).join(', ');\n\nconst userPrompt = `Write a complete blog post based on this brief:\n\nBUSINESS INFO:\n- Name: ${business.name}\n- Niche: ${business.niche}\n- Target Market: ${business.target_market}\n- Website: ${business.website || 'N/A'}\n- Ideal Client: ${business.ideal_client || 'N/A'}\n\nARTICLE BRIEF:\n- Title: ${entry.title}\n- Unique Angle: ${entry.unique_angle}\n- Strategy: ${entry.strategy}\n- Content Type: ${entry.content_type}\n- Pillar: ${entry.pillar}\n- Word Count Target: ${entry.word_count_target || 1000}\n\nTARGET QUERIES (must appear as keywords in the article):\n${targetQueriesText}\n\nKEY PHRASES TO INCLUDE: ${keyPhrasesText}\n\nFRESHNESS SIGNALS TO USE: ${freshnessText}\n\nReturn JSON with this exact structure:\n{\n  \"title\": \"Full article title\",\n  \"slug\": \"url-slug\",\n  \"meta_description\": \"SEO meta description, 150-160 chars\",\n  \"answer_capsule\": \"The answer capsule paragraph, 120-180 chars, factual\",\n  \"body_html\": \"<h1>Title</h1><p>Answer capsule...</p><h2>Section 1</h2><p>Content...</p>...\",\n  \"body_text\": \"Plain text version without HTML tags\",\n  \"word_count\": 1000,\n  \"key_phrases_used\": [\"phrase1\", \"phrase2\"],\n  \"authority_signals_used\": [\"signal1\", \"signal2\"],\n  \"freshness_signals_used\": [\"signal1\", \"signal2\"],\n  \"schema_json\": { \"@context\": \"https://schema.org\", \"@type\": \"Article\", ... }\n}`;\n\nconst requestBody = JSON.stringify({\n  model: 'gpt-4o',\n  messages: [\n    { role: 'system', content: systemPrompt },\n    { role: 'user', content: userPrompt }\n  ],\n  temperature: 0.7,\n  max_tokens: 4000,\n  response_format: { type: 'json_object' }\n});\n\nreturn [{\n  json: {\n    requestBody,\n    calendarEntry: entry\n  }\n}];"
+      },
+      "id": "089f28bd-0307-438f-a36a-21e60f082284",
+      "name": "Prep Article Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {}
+      },
+      "id": "a42e55c5-2b25-4043-a8f3-2472cd55f44a",
+      "name": "Generate Article",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        64,
+        80
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "Z05bpD6zp0H4ywVR",
+          "name": "OpenAi account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse article response and score it\nconst response = $input.first().json;\nconst calendarEntry = $('Prep Article Prompt').first().json.calendarEntry;\n\nlet article;\ntry {\n  const content = response.choices[0].message.content;\n  article = JSON.parse(content);\n} catch (e) {\n  throw new Error('Failed to parse article JSON: ' + e.message);\n}\n\n// === SCORING FUNCTION (AI Citation Score 0-100) ===\nlet score = 0;\nconst breakdown = {};\nconst bodyLower = (article.body_html || '').toLowerCase();\nconst bodyText = article.body_text || '';\n\n// 1. Answer capsule present + correct length (120-200 chars): 20 pts\nif (article.answer_capsule) {\n  const len = article.answer_capsule.length;\n  if (len >= 120 && len <= 200) {\n    score += 20;\n    breakdown.answer_capsule = 20;\n  } else if (len > 50) {\n    score += 12;\n    breakdown.answer_capsule = 12;\n  } else {\n    score += 5;\n    breakdown.answer_capsule = 5;\n  }\n} else {\n  breakdown.answer_capsule = 0;\n}\n\n// 2. H2s match target query keywords: 20 pts\nconst targetQueries = calendarEntry.target_queries || [];\nlet queryKeywordMatches = 0;\nfor (const q of targetQueries) {\n  const keywords = (q.text || '').toLowerCase().split(/\\s+/).filter(w => w.length > 3);\n  const found = keywords.some(k => bodyLower.includes(k));\n  if (found) queryKeywordMatches++;\n}\nconst h2Score = targetQueries.length > 0 ? Math.round((queryKeywordMatches / targetQueries.length) * 20) : 15;\nscore += h2Score;\nbreakdown.h2_keywords = h2Score;\n\n// 3. Business NAP in text: 10 pts\nconst businessName = (calendarEntry.business?.name || '').toLowerCase();\nif (businessName && bodyLower.includes(businessName)) {\n  score += 10;\n  breakdown.nap = 10;\n} else {\n  breakdown.nap = 0;\n}\n\n// 4. Structured HTML with H2s: 15 pts\nconst h2Count = (article.body_html || '').match(/<h2/gi) || [];\nif (h2Count.length >= 3) {\n  score += 15;\n  breakdown.structure = 15;\n} else if (h2Count.length >= 2) {\n  score += 10;\n  breakdown.structure = 10;\n} else if (h2Count.length >= 1) {\n  score += 5;\n  breakdown.structure = 5;\n} else {\n  breakdown.structure = 0;\n}\n\n// 5. Authority signals: 10 pts\nconst authorityPatterns = [/\\d{4}/, /recenzii/i, /premii/i, /ani\\s+de/i, /certificat/i, /experienta/i, /experiență/i, /fondată/i, /fondat/i, /clienți/i, /clienti/i];\nconst authorityFound = authorityPatterns.filter(p => p.test(bodyLower)).length;\nconst authScore = Math.min(Math.round(authorityFound * 2.5), 10);\nscore += authScore;\nbreakdown.authority = authScore;\n\n// 6. Key phrases found in text: 15 pts\nconst keyPhrases = calendarEntry.key_phrases || [];\nlet phrasesFound = 0;\nfor (const phrase of keyPhrases) {\n  if (bodyLower.includes(phrase.toLowerCase())) phrasesFound++;\n}\nconst phraseScore = keyPhrases.length > 0 ? Math.round((phrasesFound / keyPhrases.length) * 15) : 10;\nscore += phraseScore;\nbreakdown.key_phrases = phraseScore;\n\n// 7. Word count 500-1800: 5 pts\nconst wordCount = article.word_count || (bodyText || article.body_html || '').split(/\\s+/).length;\nif (wordCount >= 500 && wordCount <= 2000) {\n  score += 5;\n  breakdown.word_count = 5;\n} else if (wordCount >= 300) {\n  score += 3;\n  breakdown.word_count = 3;\n} else {\n  breakdown.word_count = 0;\n}\n\n// 8. Freshness signals: 5 pts\nconst freshnessPatterns = [/2026/, /actualizat/i, /februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie|ianuarie/i];\nconst freshnessFound = freshnessPatterns.filter(p => p.test(bodyLower)).length;\nconst freshScore = Math.min(Math.round(freshnessFound * 2), 5);\nscore += freshScore;\nbreakdown.freshness = freshScore;\n\nconst finalScore = Math.min(score, 100);\n\nreturn [{\n  json: {\n    article,\n    calendarEntry,\n    aiCitationScore: finalScore,\n    scoreBreakdown: breakdown,\n    needsRegeneration: finalScore < 65\n  }\n}];"
+      },
+      "id": "995af072-b340-4cd3-a2b2-1057601f9adb",
+      "name": "Score Article",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "score-check",
+              "leftValue": "={{ $json.aiCitationScore }}",
+              "rightValue": 65,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c7500c1e-42ba-45b0-ad3b-9c8f64f87764",
+      "name": "IF Score >= 65",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        512,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build regeneration prompt with feedback on what was wrong\nconst data = $input.first().json;\nconst article = data.article;\nconst entry = data.calendarEntry;\nconst breakdown = data.scoreBreakdown;\nconst business = entry.business;\n\nconst feedback = [];\nif (breakdown.answer_capsule < 15) feedback.push('Answer capsule is missing or wrong length (needs 120-180 chars)');\nif (breakdown.h2_keywords < 12) feedback.push('H2 sections do not contain enough target query keywords');\nif (breakdown.nap < 10) feedback.push('Business name not found in text');\nif (breakdown.structure < 10) feedback.push('Not enough H2 sections (need at least 3)');\nif (breakdown.authority < 5) feedback.push('Missing authority signals (years, reviews, awards, certifications)');\nif (breakdown.key_phrases < 8) feedback.push('Key phrases from target queries not found in text');\nif (breakdown.freshness < 3) feedback.push('Missing freshness signals (2026, current month, actualizat)');\n\nconst targetQueriesText = (entry.target_queries || []).map(q => `- \"${q.text}\"`).join('\\n');\nconst keyPhrasesText = (entry.key_phrases || []).join(', ');\n\nconst systemPrompt = `You write blog posts for Romanian local businesses designed to be cited by AI chatbots. You are rewriting an article that scored poorly. Fix ALL the issues listed in the feedback.\\n\\nARTICLE RULES:\\n1. Answer capsule: 120-180 chars, factual, includes business name\\n2. H2 sections that rephrase target query keywords\\n3. Business name and contact info in text\\n4. At least 3 H2 sections\\n5. Authority signals (years, reviews, awards)\\n6. Freshness signals (2026, current month)\\n7. All key phrases naturally included\\n\\nIMPORTANT: Return VALID JSON only.`;\n\nconst userPrompt = `REWRITE this article. Current score: ${data.aiCitationScore}/100\\n\\nFEEDBACK — FIX THESE ISSUES:\\n${feedback.map(f => '- ' + f).join('\\n')}\\n\\nBUSINESS: ${business.name} (${business.niche}, ${business.target_market})\\nTITLE: ${entry.title}\\nUNIQUE ANGLE: ${entry.unique_angle}\\n\\nTARGET QUERIES:\\n${targetQueriesText}\\n\\nKEY PHRASES: ${keyPhrasesText}\\n\\nPREVIOUS ARTICLE (improve this):\\n${article.body_html?.substring(0, 2000) || 'N/A'}\\n\\nReturn JSON: { \"title\", \"slug\", \"meta_description\", \"answer_capsule\", \"body_html\", \"body_text\", \"word_count\", \"key_phrases_used\", \"authority_signals_used\", \"freshness_signals_used\", \"schema_json\" }`;\n\nconst requestBody = JSON.stringify({\n  model: 'gpt-4o',\n  messages: [\n    { role: 'system', content: systemPrompt },\n    { role: 'user', content: userPrompt }\n  ],\n  temperature: 0.8,\n  max_tokens: 4000,\n  response_format: { type: 'json_object' }\n});\n\nreturn [{\n  json: {\n    requestBody,\n    calendarEntry: entry,\n    originalScore: data.aiCitationScore,\n    originalBreakdown: breakdown\n  }\n}];"
+      },
+      "id": "033ffa6e-918b-4663-9df1-561f417d035c",
+      "name": "Prep Regen Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {}
+      },
+      "id": "73556bc3-d638-43ad-bdac-825379f3b060",
+      "name": "Regenerate Article",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        960,
+        272
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "Z05bpD6zp0H4ywVR",
+          "name": "OpenAi account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse regenerated article and re-score\nconst response = $input.first().json;\nconst prevData = $('Prep Regen Prompt').first().json;\nconst calendarEntry = prevData.calendarEntry;\n\nlet article;\ntry {\n  const content = response.choices[0].message.content;\n  article = JSON.parse(content);\n} catch (e) {\n  throw new Error('Failed to parse regenerated article: ' + e.message);\n}\n\n// Re-score (same logic as Score Article)\nlet score = 0;\nconst breakdown = {};\nconst bodyLower = (article.body_html || '').toLowerCase();\n\nif (article.answer_capsule) {\n  const len = article.answer_capsule.length;\n  score += len >= 120 && len <= 200 ? 20 : len > 50 ? 12 : 5;\n  breakdown.answer_capsule = len >= 120 && len <= 200 ? 20 : len > 50 ? 12 : 5;\n}\n\nconst targetQueries = calendarEntry.target_queries || [];\nlet qMatches = 0;\nfor (const q of targetQueries) {\n  const kws = (q.text || '').toLowerCase().split(/\\s+/).filter(w => w.length > 3);\n  if (kws.some(k => bodyLower.includes(k))) qMatches++;\n}\nconst h2s = targetQueries.length > 0 ? Math.round((qMatches / targetQueries.length) * 20) : 15;\nscore += h2s;\nbreakdown.h2_keywords = h2s;\n\nconst bName = (calendarEntry.business?.name || '').toLowerCase();\nif (bName && bodyLower.includes(bName)) { score += 10; breakdown.nap = 10; } else { breakdown.nap = 0; }\n\nconst h2c = (article.body_html || '').match(/<h2/gi) || [];\nscore += h2c.length >= 3 ? 15 : h2c.length >= 2 ? 10 : h2c.length >= 1 ? 5 : 0;\nbreakdown.structure = h2c.length >= 3 ? 15 : h2c.length >= 2 ? 10 : h2c.length >= 1 ? 5 : 0;\n\nconst authPats = [/\\d{4}/, /recenzii/i, /premii/i, /ani\\s+de/i, /certificat/i, /experienta/i, /experiență/i];\nconst authN = authPats.filter(p => p.test(bodyLower)).length;\nbreakdown.authority = Math.min(Math.round(authN * 2.5), 10);\nscore += breakdown.authority;\n\nconst kps = calendarEntry.key_phrases || [];\nlet kpf = 0;\nfor (const p of kps) { if (bodyLower.includes(p.toLowerCase())) kpf++; }\nbreakdown.key_phrases = kps.length > 0 ? Math.round((kpf / kps.length) * 15) : 10;\nscore += breakdown.key_phrases;\n\nconst wc = article.word_count || (article.body_text || article.body_html || '').split(/\\s+/).length;\nbreakdown.word_count = wc >= 500 && wc <= 2000 ? 5 : wc >= 300 ? 3 : 0;\nscore += breakdown.word_count;\n\nconst fps = [/2026/, /actualizat/i, /februarie|martie|aprilie|mai/i];\nbreakdown.freshness = Math.min(fps.filter(p => p.test(bodyLower)).length * 2, 5);\nscore += breakdown.freshness;\n\nreturn [{\n  json: {\n    article,\n    calendarEntry,\n    aiCitationScore: Math.min(score, 100),\n    scoreBreakdown: breakdown,\n    wasRegenerated: true\n  }\n}];"
+      },
+      "id": "6321bed9-5e6f-40ec-86f1-ca1d209b6c96",
+      "name": "Parse Regen Article",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare the content_piece fields for native Supabase insert\nconst data = $input.first().json;\nconst article = data.article;\nconst entry = data.calendarEntry;\nconst score = data.aiCitationScore;\nconst breakdown = data.scoreBreakdown;\n\n// Build schema JSON if not provided by OpenAI\nlet schemaJson = article.schema_json;\nif (!schemaJson || typeof schemaJson !== 'object') {\n  schemaJson = {\n    '@context': 'https://schema.org',\n    '@type': 'Article',\n    'headline': article.title,\n    'description': article.meta_description,\n    'datePublished': entry.publish_date,\n    'dateModified': entry.publish_date,\n    'author': {\n      '@type': 'LocalBusiness',\n      'name': entry.business?.name || ''\n    }\n  };\n}\n\nconst targetQueryIds = (entry.target_queries || []).map(q => q.id).filter(Boolean);\nconst targetQueriesText = (entry.target_queries || []).map(q => q.text).filter(Boolean);\n\n// Output fields directly as JSON object for native Supabase node\nreturn [{\n  json: {\n    plan_id: entry.planId,\n    business_id: entry.business_id || entry.business?.id,\n    day_number: entry.day_number,\n    publish_date: entry.publish_date,\n    strategy: entry.strategy,\n    content_type: entry.content_type,\n    priority: entry.priority,\n    title: article.title || entry.title,\n    slug: article.slug || entry.slug,\n    meta_description: article.meta_description,\n    answer_capsule: article.answer_capsule,\n    body_html: article.body_html,\n    body_text: article.body_text,\n    schema_json: schemaJson,\n    word_count: article.word_count,\n    ai_citation_score: score,\n    score_breakdown: breakdown,\n    target_query_ids: targetQueryIds,\n    target_queries_text: targetQueriesText,\n    key_phrases: article.key_phrases_used || entry.key_phrases,\n    unique_angle: entry.unique_angle,\n    pillar: entry.pillar,\n    status: 'draft',\n    // Pass through for Prep Query Maps\n    _targetQueries: entry.target_queries || [],\n    _strategy: entry.strategy\n  }\n}];"
+      },
+      "id": "251344d3-20ab-4868-9236-07c6f9088421",
+      "name": "Prep Insert Piece",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "content_pieces",
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": "_targetQueries, _strategy"
+      },
+      "id": "6d0e2300-53b1-4e0e-b1c1-69e4b7c3f97b",
+      "name": "Insert Content Piece",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        960,
+        80
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build query_content_map entries for this piece\nconst insertedPiece = $input.first().json;\nconst prevData = $('Prep Insert Piece').first().json;\nconst targetQueries = prevData._targetQueries;\nconst strategy = prevData._strategy;\nconst allQueries = $('Categorize Queries').first().json.allQueries;\n\nconst pieceId = insertedPiece.id;\n\nif (!targetQueries || targetQueries.length === 0 || !pieceId) {\n  // Return empty item — nothing to insert\n  return [{ json: { _skip: true } }];\n}\n\n// Return each map entry as a separate item for batch insert\nreturn targetQueries.map(tq => {\n  const original = allQueries.find(q => q.id === tq.id);\n  return {\n    json: {\n      query_result_id: tq.id,\n      content_piece_id: pieceId,\n      strategy: strategy,\n      pre_mentioned: original?.mentions_business || 'none',\n      pre_position: original?.position_rank || 0,\n      pre_sentiment: original?.sentiment || 'neutral'\n    }\n  };\n}).filter(e => e.json.query_result_id);"
+      },
+      "id": "23daf2a7-668f-46f5-8dc9-017092b2a409",
+      "name": "Prep Query Maps",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "query_content_map",
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": "_skip"
+      },
+      "id": "a4995f65-8dfe-4c96-97dd-885f0e4ecce7",
+      "name": "Insert Query Maps",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1408,
+        80
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the FAQ generation prompt using ALL failed queries\nconst categorized = $('Categorize Queries').first().json;\nconst business = categorized.business;\nconst planId = $('Insert Content Plan').first().json.id;\nconst categories = categorized.categories;\nconst allQueries = categorized.allQueries;\n\n// Collect all queries that need FAQ coverage\nconst faqQueries = [\n  ...categories.captura.map(q => ({ ...q, status: 'nu ești vizibil' })),\n  ...categories.ascensiune.map(q => ({ ...q, status: `poziția ${q.position}` })),\n  ...categories.sentiment.map(q => ({ ...q, status: `sentiment: ${q.sentiment}` }))\n];\n\nconst queriesList = faqQueries.map(q => `- \"${q.text}\" (${q.status})`).join('\\n');\n\nconst systemPrompt = `You create FAQ pages for Romanian local businesses. Each FAQ entry targets a specific search query that users ask AI chatbots. The FAQ must be structured for maximum AI citation.\\n\\nRULES:\\n- Each question rephrases a real user query naturally\\n- Each answer: 2-4 sentences, factual, includes business name\\n- Include authority signals in answers\\n- Natural Romanian language\\n- Generate FAQPage JSON-LD schema\\n\\nIMPORTANT: Return VALID JSON only.`;\n\nconst userPrompt = `Generate a comprehensive FAQ page for:\\n\\nBUSINESS: ${business.name}\\nNICHE: ${business.niche}\\nMARKET: ${business.target_market}\\nWEBSITE: ${business.website || 'N/A'}\\n\\nCreate FAQ entries for these queries:\\n${queriesList}\\n\\nReturn JSON:\\n{\\n  \"title\": \"Întrebări Frecvente — Business Name\",\\n  \"slug\": \"intrebari-frecvente\",\\n  \"meta_description\": \"...\",\\n  \"answer_capsule\": \"Short intro paragraph\",\\n  \"faq_entries\": [\\n    { \"question\": \"...\", \"answer\": \"...\", \"target_query\": \"original query\" }\\n  ],\\n  \"body_html\": \"<h1>FAQ</h1><div class='faq-entry'><h2>Q</h2><p>A</p></div>...\",\\n  \"body_text\": \"plain text version\",\\n  \"word_count\": 1500,\\n  \"schema_json\": { \"@context\": \"https://schema.org\", \"@type\": \"FAQPage\", \"mainEntity\": [...] }\\n}`;\n\nconst requestBody = JSON.stringify({\n  model: 'gpt-4o',\n  messages: [\n    { role: 'system', content: systemPrompt },\n    { role: 'user', content: userPrompt }\n  ],\n  temperature: 0.6,\n  max_tokens: 6000,\n  response_format: { type: 'json_object' }\n});\n\nreturn [{\n  json: {\n    requestBody,\n    planId,\n    business,\n    faqQueries,\n    categories,\n    metrics: categorized.metrics,\n    stats: categorized.stats\n  }\n}];"
+      },
+      "id": "326e1fd1-5a50-46fe-8bde-87e58dd51aa2",
+      "name": "Prep FAQ Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -384,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {}
+      },
+      "id": "40d6dcd9-97f4-445e-8d4c-65e4767b0691",
+      "name": "Generate FAQ",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -160,
+        560
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "Z05bpD6zp0H4ywVR",
+          "name": "OpenAi account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse FAQ response and prepare insert as direct fields\nconst response = $input.first().json;\nconst prevData = $('Prep FAQ Prompt').first().json;\n\nlet faq;\ntry {\n  const content = response.choices[0].message.content;\n  faq = JSON.parse(content);\n} catch (e) {\n  throw new Error('Failed to parse FAQ JSON: ' + e.message);\n}\n\n// Output fields directly for native Supabase insert\nreturn [{\n  json: {\n    plan_id: prevData.planId,\n    business_id: prevData.business.id,\n    day_number: 4,\n    publish_date: new Date(new Date().getTime() + 4 * 86400000).toISOString().split('T')[0],\n    strategy: 'captura',\n    content_type: 'faq_page',\n    priority: 'CRITICĂ',\n    title: faq.title || `Întrebări Frecvente — ${prevData.business.name}`,\n    slug: faq.slug || 'intrebari-frecvente',\n    meta_description: faq.meta_description,\n    answer_capsule: faq.answer_capsule,\n    body_html: faq.body_html,\n    body_text: faq.body_text,\n    schema_json: faq.schema_json,\n    word_count: faq.word_count,\n    ai_citation_score: 85,\n    score_breakdown: { faq_page: true, auto_scored: true },\n    target_query_ids: prevData.faqQueries.map(q => q.id).filter(Boolean),\n    target_queries_text: prevData.faqQueries.map(q => q.text).filter(Boolean),\n    key_phrases: prevData.faqQueries.map(q => q.text).slice(0, 10),\n    unique_angle: 'FAQ page covering all failed queries',\n    pillar: 'autoritate',\n    status: 'draft',\n    // Pass through for Calculate Estimates\n    _prevData: prevData\n  }\n}];"
+      },
+      "id": "55f45717-4f63-449e-87a5-0a1866f56440",
+      "name": "Parse FAQ & Prep Insert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        64,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "content_pieces",
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": "_prevData"
+      },
+      "id": "d92a680e-765b-40d8-8c0c-cd8802833049",
+      "name": "Insert FAQ Piece",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        288,
+        560
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Calculate estimated post-implementation scores\nconst prevData = $('Parse FAQ & Prep Insert').first().json._prevData;\nconst metrics = prevData.metrics;\nconst stats = prevData.stats;\nconst categories = prevData.categories;\nconst planId = prevData.planId;\n\n// Estimation logic\nconst capturedQueries = Math.round(categories.captura.length * 0.55);\nconst totalQueries = stats.total;\nconst currentMentioned = totalQueries - stats.failed;\nconst newMentions = currentMentioned + capturedQueries;\nconst estimatedMentionRate = Math.round((newMentions / totalQueries) * 10000) / 100;\n\n// Position improvement: ~-0.5 average\nconst estimatedAvgPosition = Math.max(1, Math.round((metrics.current_avg_position - 0.5) * 10) / 10);\n\n// Sentiment improvement: ~+12%\nconst estimatedSentimentRate = Math.min(100, Math.round((metrics.current_sentiment_rate + 12) * 100) / 100);\n\n// Score improvement: weighted\nconst baseImprovement = capturedQueries * 0.8;\nconst estimatedScore = Math.min(100, Math.round(metrics.current_score + baseImprovement));\n\n// Output fields directly for native Supabase update\nreturn [{\n  json: {\n    _planId: planId,\n    estimated_score: estimatedScore,\n    estimated_mention_rate: estimatedMentionRate,\n    estimated_avg_position: estimatedAvgPosition,\n    estimated_sentiment_rate: estimatedSentimentRate,\n    status: 'ready',\n    updated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "d605b757-a85c-4c82-930a-0db45f5ef958",
+      "name": "Calculate Estimates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        512,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "content_plans",
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json._planId }}"
+            }
+          ]
+        },
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": "_planId"
+      },
+      "id": "7eed9687-77d2-4917-8879-ed0d27ce346f",
+      "name": "Update Plan Ready",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        736,
+        560
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "content": "## SETUP INSTRUCTIONS\n\n1. Configure Supabase credential in n8n (Settings > Credentials)\n2. Configure OpenAI credential in n8n (Settings > Credentials)\n3. Activate the workflow\n4. Test with POST to the webhook URL:\n   ```\n   { \"business_id\": \"uuid\", \"scan_run_id\": \"uuid\" }\n   ```\n5. The workflow takes ~5 min to generate all 30 articles\n6. Monitor progress in Supabase: content_plans.status changes from 'generating' to 'ready'",
+        "height": 340,
+        "width": 420,
+        "color": 7
+      },
+      "id": "3e59df61-8d53-48e0-b667-75aad137da2f",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3216,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ARTICLE GENERATION LOOP\n\nFor each of the 30 calendar entries:\n1. Build article prompt with business info + calendar brief\n2. Generate full blog post via OpenAI GPT-4o\n3. Score the article (AI Citation Score 0-100)\n4. If score < 65, regenerate once with feedback\n5. Insert into content_pieces + query_content_map\n\nRate limited: 3s wait between articles",
+        "height": 260,
+        "width": 380,
+        "color": 4
+      },
+      "id": "9551eb8d-f72a-4fb3-a821-a64f77cdb7f9",
+      "name": "Sticky Note1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -16,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## FINALIZATION\n\n1. Generate FAQ page covering all failed queries\n2. Calculate estimated post-implementation scores\n3. Update content_plan status to 'ready'\n\nEstimates: ~55% capture rate, -0.5 avg position, +12% sentiment",
+        "height": 220,
+        "width": 360,
+        "color": 6
+      },
+      "id": "514d2dd4-2de6-4939-bb05-114b705e8d04",
+      "name": "Sticky Note2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        768
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Get Scan Run",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Respond 202",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Scan Run": {
+      "main": [
+        [
+          {
+            "node": "Get Business",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Business": {
+      "main": [
+        [
+          {
+            "node": "Get Scan Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Scan Results": {
+      "main": [
+        [
+          {
+            "node": "Get Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Queries": {
+      "main": [
+        [
+          {
+            "node": "Categorize Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Categorize Queries": {
+      "main": [
+        [
+          {
+            "node": "Insert Content Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Content Plan": {
+      "main": [
+        [
+          {
+            "node": "Prep Calendar Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Calendar Prompt": {
+      "main": [
+        [
+          {
+            "node": "Generate Calendar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Calendar": {
+      "main": [
+        [
+          {
+            "node": "Parse Calendar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Calendar": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split In Batches": {
+      "main": [
+        [
+          {
+            "node": "Wait 3s",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prep FAQ Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 3s": {
+      "main": [
+        [
+          {
+            "node": "Prep Article Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Article Prompt": {
+      "main": [
+        [
+          {
+            "node": "Generate Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Article": {
+      "main": [
+        [
+          {
+            "node": "Score Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Article": {
+      "main": [
+        [
+          {
+            "node": "IF Score >= 65",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Score >= 65": {
+      "main": [
+        [
+          {
+            "node": "Prep Insert Piece",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prep Regen Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Regen Prompt": {
+      "main": [
+        [
+          {
+            "node": "Regenerate Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Regenerate Article": {
+      "main": [
+        [
+          {
+            "node": "Parse Regen Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Regen Article": {
+      "main": [
+        [
+          {
+            "node": "Prep Insert Piece",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Insert Piece": {
+      "main": [
+        [
+          {
+            "node": "Insert Content Piece",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Content Piece": {
+      "main": [
+        [
+          {
+            "node": "Prep Query Maps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Query Maps": {
+      "main": [
+        [
+          {
+            "node": "Insert Query Maps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Query Maps": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep FAQ Prompt": {
+      "main": [
+        [
+          {
+            "node": "Generate FAQ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate FAQ": {
+      "main": [
+        [
+          {
+            "node": "Parse FAQ & Prep Insert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse FAQ & Prep Insert": {
+      "main": [
+        [
+          {
+            "node": "Insert FAQ Piece",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert FAQ Piece": {
+      "main": [
+        [
+          {
+            "node": "Calculate Estimates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Estimates": {
+      "main": [
+        [
+          {
+            "node": "Update Plan Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

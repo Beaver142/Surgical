@@ -1,0 +1,732 @@
+{
+  "name": "Analiză Chirurgicală AEO/GEO — Web Search",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "surgical-aeo-analysis-v3",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6ecc2695-8ca6-469a-a5a6-a37ff67fa6c7",
+      "name": "Webhook: Primire Cerere Analiză",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        144
+      ],
+      "webhookId": "surgical-aeo-v2",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\n\nconst requiredFields = [\n  'request_id',\n  'business_name',\n  'niche',\n  'website',\n  'target_market',\n  'ideal_client',\n  'competition'\n];\n\nconst missing = requiredFields.filter(f => !body[f] || String(body[f]).trim() === '');\n\nif (missing.length > 0) {\n  return [{\n    json: {\n      error: true,\n      message: `Câmpuri obligatorii lipsă: ${missing.join(', ')}`,\n      missing_fields: missing\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    request_id: body.request_id,\n    business_id: body.business_id || null,\n    user_id: body.user_id || null,\n    business_name: body.business_name,\n    niche: body.niche,\n    website: body.website,\n    target_market: body.target_market,\n    ideal_client: body.ideal_client,\n    competition: body.competition,\n    callback_url: body.callback_url || null,\n    error: false\n  }\n}];"
+      },
+      "id": "728d0651-b19a-4cd0-80f5-966197dbc9f9",
+      "name": "Cod: Validare Date Intrare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond-valid-input",
+              "operator": {
+                "name": "filter.operator.equals",
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "leftValue": "={{ $json.error }}",
+              "rightValue": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "34c4cd60-c3e8-4cff-b0c3-27f03b575f55",
+      "name": "IF: Date Valide",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -240,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'eroare', message: $json.message, missing_fields: $json.missing_fields }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "af90ced2-6934-4b2f-b934-a418307680d2",
+      "name": "Răspuns Webhook: Eroare 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'acceptat', request_id: $json.request_id, message: 'Analiza a început. Rezultatele vor fi livrate la URL-ul dumneavoastră de callback când sunt gata.' }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "e6f73340-0655-43c6-a2a7-3c09e5ac3b77",
+      "name": "Răspuns Webhook: 202 Acceptat",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-5",
+          "mode": "list",
+          "cachedResultName": "gpt-5"
+        },
+        "options": {
+          "temperature": 1
+        }
+      },
+      "id": "358842c3-d4f9-40dc-b8aa-f1c42ff8a75f",
+      "name": "Model Chat OpenAI",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        288,
+        368
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "Z05bpD6zp0H4ywVR",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const agentOutput = $input.first().json.output;\nconst validated = $('Cod: Validare Date Intrare').first().json;\nconst requestId = validated.request_id;\nconst businessName = validated.business_name;\nconst businessId = validated.business_id;\nconst userId = validated.user_id;\n\n// Elimină blocurile de cod markdown dacă există\nlet jsonStr = agentOutput;\nif (jsonStr.includes('```')) {\n  jsonStr = jsonStr.replace(/```json?\\n?/g, '').replace(/```\\n?/g, '');\n}\njsonStr = jsonStr.trim();\n\nlet queries;\ntry {\n  queries = JSON.parse(jsonStr);\n} catch (e) {\n  throw new Error(`Nu s-a putut parsa ieșirea AI ca JSON: ${e.message}. Primele 200 caractere: ${jsonStr.substring(0, 200)}`);\n}\n\nif (!Array.isArray(queries)) {\n  throw new Error('Ieșirea AI nu este un array');\n}\n\nif (queries.length < 40) {\n  throw new Error(`Se așteptau ~50 interogări, s-au primit ${queries.length}`);\n}\n\nconst validQueryTypes = ['local_search', 'product_specific', 'service_search', 'comparison', 'recommendation', 'problem_solution', 'quality_focused', 'price_focused', 'delivery_focused', 'review_based'];\n\nreturn queries.map((q, i) => ({\n  json: {\n    request_id: requestId,\n    business_name: businessName,\n    business_id: businessId,\n    user_id: userId,\n    query_number: q.query_number || (i + 1),\n    query_type: validQueryTypes.includes(q.query_type) ? q.query_type : validQueryTypes[Math.floor(i / 5)],\n    query_text: q.query_text || q.query || ''\n  }\n}));"
+      },
+      "id": "b3591f4e-67f6-4ff8-b11d-6f311901d64c",
+      "name": "Cod: Parsare și Validare Interogări",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "tableId": "surgical_queries",
+        "dataToSend": "autoMapInputData"
+      },
+      "id": "3f831457-4ad5-4c2e-a12b-2276c69a7a04",
+      "name": "Supabase: Inserare Interogări",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        816,
+        144
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 2,
+        "options": {}
+      },
+      "id": "d91952d5-71c2-41c8-9943-a1f58ccc1fd7",
+      "name": "Împărțire în Loturi",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1088,
+        144
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "69df1b77-6af2-434c-bcea-0a35bfd8eea0",
+      "name": "Așteptare: Limită Rată",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1328,
+        144
+      ],
+      "webhookId": "wait-rate-limit"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o-mini-search-preview\",\n  \"max_tokens\": 1500,\n  \"web_search_options\": {\n    \"search_context_size\": \"high\",\n    \"user_location\": {\n      \"type\": \"approximate\",\n      \"approximate\": {\n        \"country\": \"RO\",\n        \"region\": \"={{ $('Cod: Validare Date Intrare').first().json.target_market }}\",\n        \"city\": \"={{ $('Cod: Validare Date Intrare').first().json.target_market.split(',')[0].trim() }}\"\n      }\n    }\n  },\n  \"messages\": [\n    {\n      \"role\": \"developer\",\n      \"content\": \"Ești un asistent AI care ajută utilizatorii din România să găsească informații, servicii și produse. Răspunzi natural în limba română, exact cum ar răspunde ChatGPT unui utilizator obișnuit.\\n\\nREGULI DE RĂSPUNS:\\n1. Caută ÎNTOTDEAUNA pe web înainte de a răspunde — nu te baza pe memorie.\\n2. Răspunde DOAR în limba română cu diacritice corecte.\\n3. Când utilizatorul caută servicii, produse sau afaceri:\\n   - Oferă o listă numerotată de 3-7 opțiuni REALE găsite pe web\\n   - Include pentru fiecare: numele complet, locația/adresa, un detaliu distinctiv (rating, specializare, preț orientativ)\\n   - Ordonează lista după relevanță și rating-uri\\n4. Când utilizatorul compară opțiuni, oferă pro și contra pentru fiecare.\\n5. Când utilizatorul întreabă despre o afacere specifică, oferă detalii concrete: ce oferă, recenzii, prețuri, avantaje.\\n6. Include prețuri orientative în RON când sunt disponibile.\\n7. Menționează surse de recenzii (Google Reviews, Facebook, TripAdvisor) când este relevant.\\n8. NU spune că ai căutat pe web — prezintă informațiile natural.\\n9. NU inventa afaceri sau detalii — menționează DOAR ce găsești real pe web.\\n10. Structurează răspunsul cu liste numerotate și secțiuni clare.\\n\\nCONTEXT GEOGRAFIC: Utilizatorul se află în {{ $('Cod: Validare Date Intrare').first().json.target_market }}. Prioritizează rezultate din această zonă.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"={{ $json.query_text }}\"\n    }\n  ]\n}\n",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "f8d61542-4944-4c1f-9e78-fdd667056573",
+      "name": "OpenAI: Testare cu Web Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1520,
+        144
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "openAiApi": {
+          "id": "Z05bpD6zp0H4ywVR",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const oaiItems = $input.all();\nconst queryItems = $('Așteptare: Limită Rată').all();\nconst validatedData = $('Cod: Validare Date Intrare').first().json;\n\nconst businessName = validatedData.business_name.toLowerCase();\nconst website = validatedData.website.toLowerCase().replace(/https?:\\/\\//, '').replace(/\\/$/, '');\nconst competition = validatedData.competition || '';\nconst competitors = competition.split(',').map(c => c.trim().toLowerCase()).filter(c => c.length > 0);\n\n// Extract domain name, handling www prefix\nconst websiteClean = website.replace(/^www\\./, '');\nconst domainName = websiteClean.split('.')[0];\nconst domainForCheck = domainName.length > 3 ? domainName : '';\n\n// Business name parts for partial matching\nconst commonSuffixes = ['românia', 'romania', 'srl', 'sa', 'grup', 'group', 'international', 'services', 'trading', 'company'];\nconst businessNameParts = businessName.split(/[\\s\\-_]+/)\n  .filter(p => p.length > 2 && !commonSuffixes.includes(p));\n\n// Romanian sentiment lexicon\nconst positiveWords = [\n  'excelent', 'excelență', 'bun', 'bună', 'buni', 'bune',\n  'calitate', 'calitatea', 'profesionist', 'profesioniști', 'profesională',\n  'superior', 'superioară', 'premium', 'perfect', 'perfectă',\n  'recomandat', 'recomandată', 'recomandați', 'recomand', 'recomandare',\n  'rapid', 'rapidă', 'eficient', 'eficientă',\n  'încredere', 'sigur', 'sigură', 'siguranță', 'credibil', 'serios', 'serioasă',\n  'mulțumit', 'mulțumită', 'satisfăcut', 'satisfacție',\n  'minunat', 'minunată', 'grozav', 'grozavă',\n  'excepțional', 'excepțională', 'extraordinar', 'extraordinară',\n  'fantastic', 'fantastică', 'impresionant', 'impresionantă',\n  'expert', 'experți', 'specialist', 'specialiști', 'specializat',\n  'modern', 'modernă', 'inovator', 'inovatoare',\n  'prietenos', 'prietenoasa', 'amabil', 'amabilă', 'politicos',\n  'ajutor', 'sprijin', 'suport', 'asistență',\n  'rezolvat', 'rezolvată', 'soluție', 'soluții', 'succes', 'rezultat', 'rezultate',\n  'avantajos', 'accesibil', 'valoare', 'convenabil', 'ușor'\n];\n\nconst negativeWords = [\n  'rău', 'rea', 'răi', 'prost', 'proastă', 'proști', 'proaste',\n  'slab', 'slabă', 'slabi', 'slabe', 'scump', 'scumpă',\n  'încet', 'lent', 'lentă', 'târziu', 'întârziere', 'întârzieri',\n  'nesigur', 'nesigură', 'neserios', 'neserioasă',\n  'nerecomandat', 'nerecomandată', 'evitați', 'evită', 'nu merită',\n  'problemă', 'probleme', 'defect', 'defecte', 'stricat', 'stricată',\n  'dezamăgitor', 'dezamăgitoare', 'dezamăgit', 'dezamăgită',\n  'nemulțumit', 'nemulțumită', 'supărat', 'frustrat',\n  'teribil', 'teribilă', 'groaznic', 'groaznică', 'oribil', 'oribilă',\n  'inacceptabil', 'îngrozitor', 'îngrozitoare',\n  'nepoliticos', 'nesimțit', 'arogant', 'neprofesionist', 'nepriceput',\n  'eșec', 'pierdere', 'pagubă', 'nerezolvat', 'zadarnic',\n  'reclamație', 'reclamații', 'plângere', 'plângeri',\n  'insuficient', 'incomplet', 'lipsă'\n];\n\n// === RESPONSE EXTRACTION ===\n// Handles OpenAI Responses API (web_search) and Chat Completions fallback\nfunction extractResponse(oai) {\n  // Path 1: OpenAI Responses API format (web_search output)\n  if (oai.output && Array.isArray(oai.output)) {\n    const msgItem = oai.output.find(o => o.type === 'message');\n    if (msgItem && msgItem.content && Array.isArray(msgItem.content)) {\n      const textParts = msgItem.content\n        .filter(c => c.type === 'output_text')\n        .map(c => c.text)\n        .join('\\n');\n      if (textParts.length > 0) return textParts;\n    }\n  }\n  // Path 2: output_text convenience field\n  if (typeof oai.output_text === 'string' && oai.output_text.length > 0) return oai.output_text;\n  // Path 3: message.content (n8n OpenAI node format)\n  if (oai.message && typeof oai.message.content === 'string' && oai.message.content.length > 0) {\n    return oai.message.content;\n  }\n  // Path 4: choices[0].message.content (raw Chat Completions)\n  if (oai.choices && oai.choices[0] && oai.choices[0].message) {\n    return oai.choices[0].message.content || '';\n  }\n  // Path 5-8: Various other formats\n  if (typeof oai.text === 'string' && oai.text.length > 0) return oai.text;\n  if (typeof oai.content === 'string' && oai.content.length > 0) return oai.content;\n  if (typeof oai.response === 'string' && oai.response.length > 0) return oai.response;\n  if (oai.response && typeof oai.response === 'object') {\n    if (typeof oai.response.text === 'string') return oai.response.text;\n    if (typeof oai.response.content === 'string') return oai.response.content;\n  }\n  // Path 9: Fallback — find longest string recursively\n  function findLongestString(obj, depth) {\n    if (depth > 5) return '';\n    if (typeof obj === 'string') return obj;\n    if (Array.isArray(obj)) {\n      return obj.reduce((best, item) => {\n        const s = findLongestString(item, depth + 1);\n        return s.length > best.length ? s : best;\n      }, '');\n    }\n    if (obj && typeof obj === 'object') {\n      return Object.values(obj).reduce((best, val) => {\n        const s = findLongestString(val, depth + 1);\n        return s.length > best.length ? s : best;\n      }, '');\n    }\n    return '';\n  }\n  return findLongestString(oai, 0);\n}\n\n// === CITATION EXTRACTION ===\n// Extracts URL citations from OpenAI Responses API web_search output\nfunction extractCitations(oai) {\n  const citations = [];\n  // Path 1: Responses API format (output[].content[].annotations)\n  if (oai.output && Array.isArray(oai.output)) {\n    for (const outputItem of oai.output) {\n      if (outputItem.content && Array.isArray(outputItem.content)) {\n        for (const block of outputItem.content) {\n          if (block.annotations && Array.isArray(block.annotations)) {\n            for (const ann of block.annotations) {\n              if (ann.type === 'url_citation' && ann.url) {\n                citations.push({\n                  url: ann.url.toLowerCase(),\n                  title: (ann.title || '').toLowerCase()\n                });\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n  // Path 2: Chat Completions format (choices[].message.annotations)\n  if (oai.choices && Array.isArray(oai.choices)) {\n    for (const choice of oai.choices) {\n      if (choice.message && choice.message.annotations && Array.isArray(choice.message.annotations)) {\n        for (const ann of choice.message.annotations) {\n          if (ann.type === 'url_citation' && ann.url) {\n            citations.push({\n              url: ann.url.toLowerCase(),\n              title: (ann.title || '').toLowerCase()\n            });\n          }\n        }\n      }\n    }\n  }\n  return citations;\n}\n\n\nconst results = [];\n\nfor (let i = 0; i < oaiItems.length; i++) {\n  const oai = oaiItems[i].json;\n  const query = queryItems[i].json;\n\n  const responseText = extractResponse(oai);\n  const responseLower = responseText.toLowerCase();\n  const citations = extractCitations(oai);\n\n  // === BUSINESS MENTION DETECTION ===\n  // Check both response text AND citations (citations = website is a source)\n  let mentionsBusiness = 'none';\n\n  const businessInCitations = citations.some(c =>\n    c.url.includes(websiteClean) ||\n    (domainForCheck && c.url.includes(domainForCheck))\n  );\n  const businessNameInCitations = citations.some(c =>\n    c.title.includes(businessName) ||\n    businessNameParts.some(part => c.title.includes(part))\n  );\n\n  if (businessInCitations) {\n    mentionsBusiness = 'website_url';\n  } else if (responseLower.includes(businessName)) {\n    mentionsBusiness = 'direct_name';\n  } else if (businessNameParts.length > 0 && businessNameParts.some(part => responseLower.includes(part))) {\n    mentionsBusiness = 'direct_name';\n  } else if (businessNameInCitations) {\n    mentionsBusiness = 'direct_name';\n  } else if (responseLower.includes(websiteClean)) {\n    mentionsBusiness = 'website_url';\n  } else if (domainForCheck && responseLower.includes(domainForCheck)) {\n    mentionsBusiness = 'indirect_reference';\n  }\n\n  // === SENTIMENT ANALYSIS ===\n  let sentiment = 'neutral';\n  if (mentionsBusiness !== 'none') {\n    const searchTerms = [businessName, ...businessNameParts, websiteClean, domainForCheck].filter(t => t && t.length > 0);\n    let mentionIndex = -1;\n    for (const term of searchTerms) {\n      const idx = responseLower.indexOf(term);\n      if (idx !== -1) { mentionIndex = idx; break; }\n    }\n\n    if (mentionIndex !== -1) {\n      const ctxStart = Math.max(0, mentionIndex - 200);\n      const ctxEnd = Math.min(responseLower.length, mentionIndex + 200);\n      const context = responseLower.substring(ctxStart, ctxEnd);\n\n      const posCount = positiveWords.filter(w => context.includes(w)).length;\n      const negCount = negativeWords.filter(w => context.includes(w)).length;\n\n      if (posCount > negCount) sentiment = 'positive';\n      else if (negCount > posCount) sentiment = 'negative';\n    }\n  }\n\n  // === POSITION RANKING ===\n  let positionRank = 0;\n  if (mentionsBusiness !== 'none') {\n    const lines = responseText.split('\\n');\n    for (let j = 0; j < lines.length; j++) {\n      const line = lines[j].toLowerCase();\n      const isBusinessLine = line.includes(businessName) ||\n                             businessNameParts.some(part => line.includes(part)) ||\n                             (domainForCheck && line.includes(domainForCheck));\n      if (isBusinessLine) {\n        const rankMatch = line.match(/^[\\s]*[*-]*\\s*(\\d+)[.):\\s]/);\n        if (rankMatch) { positionRank = parseInt(rankMatch[1]); break; }\n        const mdRankMatch = line.match(/\\*\\*(\\d+)/);\n        if (mdRankMatch) { positionRank = parseInt(mdRankMatch[1]); break; }\n        if (j > 0) {\n          const prevLine = lines[j - 1].toLowerCase();\n          const prevRank = prevLine.match(/^[\\s]*[*-]*\\s*(\\d+)[.):\\s]/);\n          if (prevRank) { positionRank = parseInt(prevRank[1]); break; }\n        }\n      }\n    }\n  }\n\n  // === COMPETITOR DETECTION ===\n  const mentionedCompetitors = competitors.filter(comp => responseLower.includes(comp));\n\n  // === SCORE CONTRIBUTION ===\n  let scoreContribution = 0;\n\n  // Mention type\n  if (mentionsBusiness === 'website_url') scoreContribution += 5;\n  else if (mentionsBusiness === 'direct_name') scoreContribution += 4;\n  else if (mentionsBusiness === 'indirect_reference') scoreContribution += 2;\n\n  // Sentiment\n  if (sentiment === 'positive') scoreContribution += 2;\n  else if (sentiment === 'neutral' && mentionsBusiness !== 'none') scoreContribution += 1;\n  else if (sentiment === 'negative') scoreContribution -= 1;\n\n  // Position\n  if (positionRank === 1) scoreContribution += 3;\n  else if (positionRank === 2) scoreContribution += 2;\n  else if (positionRank >= 3 && positionRank <= 5) scoreContribution += 1;\n\n  scoreContribution = Math.max(0, Math.min(10, scoreContribution));\n\n  results.push({\n    json: {\n      id: query.id,\n      request_id: query.request_id,\n      query_number: query.query_number,\n      query_type: query.query_type,\n      query_text: query.query_text,\n      llm_response: responseText.substring(0, 5000),\n      mentions_business: mentionsBusiness,\n      sentiment: sentiment,\n      position_rank: positionRank,\n      surgical_score_contribution: scoreContribution,\n      competitors_mentioned: mentionedCompetitors,\n      citations_count: citations.length,\n      business_cited: businessInCitations\n    }\n  });\n}\n\nreturn results;"
+      },
+      "id": "7b5d3bea-251c-4bbe-9ac8-ca05b10e22ff",
+      "name": "Cod: Analiză Răspuns",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1808,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "surgical_queries",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "llm_response",
+              "fieldValue": "={{ $json.llm_response }}"
+            },
+            {
+              "fieldId": "mentions_business",
+              "fieldValue": "={{ $json.mentions_business }}"
+            },
+            {
+              "fieldId": "sentiment",
+              "fieldValue": "={{ $json.sentiment }}"
+            },
+            {
+              "fieldId": "position_rank",
+              "fieldValue": "={{ $json.position_rank }}"
+            },
+            {
+              "fieldId": "surgical_score_contribution",
+              "fieldValue": "={{ $json.surgical_score_contribution }}"
+            }
+          ]
+        }
+      },
+      "id": "2d1996cc-9323-44da-89bb-fb119195fe0d",
+      "name": "Supabase: Actualizare Rezultat Interogare",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2048,
+        144
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "surgical_queries",
+        "returnAll": true,
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Cod: Validare Date Intrare').first().json.request_id }}"
+            }
+          ]
+        }
+      },
+      "id": "1c0332e3-88a1-4f50-8a4e-32d1a2eed218",
+      "name": "Supabase: Obținere Toate Rezultatele",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1264,
+        448
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Surgical Score v3 — Visibility-focused scoring\n// Score answers: 'When people ask AI about your services, how visible are you?'\n\nconst allResults = $input.all().map(i => i.json);\n\n// === SAFE DATA RETRIEVAL ===\nlet validatedData = {};\ntry {\n  validatedData = $('Cod: Validare Date Intrare').first().json || {};\n} catch (e) {\n  validatedData = {};\n}\n\nconst businessName = validatedData.business_name || allResults[0]?.business_name || 'Unknown';\nconst requestId = validatedData.request_id || allResults[0]?.request_id || 'unknown';\nconst businessId = validatedData.business_id || allResults[0]?.business_id || null;\nconst userId = validatedData.user_id || allResults[0]?.user_id || null;\n\n// === CORE METRICS ===\nconst totalQueries = allResults.length;\nconst mentionedQueries = allResults.filter(r => r.mentions_business && r.mentions_business !== 'none');\nconst totalMentioned = mentionedQueries.length;\nconst mentionRate = totalQueries > 0 ? totalMentioned / totalQueries : 0;\n\n// Position: average rank when mentioned (rank 1 = best)\nconst positionedQueries = mentionedQueries.filter(r => r.position_rank > 0);\nconst avgPosition = positionedQueries.length > 0\n  ? positionedQueries.reduce((sum, r) => sum + r.position_rank, 0) / positionedQueries.length\n  : 0;\nconst positionScore = positionedQueries.length > 0\n  ? Math.max(0, Math.round(100 - (avgPosition - 1) * 11))\n  : 0;\n\n// Sentiment: only for queries where business IS mentioned\nconst positiveMentions = mentionedQueries.filter(r => r.sentiment === 'positive').length;\nconst neutralMentions = mentionedQueries.filter(r => r.sentiment === 'neutral').length;\nconst negativeMentions = mentionedQueries.filter(r => r.sentiment === 'negative').length;\nconst sentimentScore = totalMentioned > 0\n  ? Math.round(((positiveMentions * 1 + neutralMentions * 0.5) / totalMentioned) * 100)\n  : 0;\n\n// Competitors\nconst competitorCounts = {};\nallResults.forEach(r => {\n  if (r.competitors_mentioned) {\n    const comps = Array.isArray(r.competitors_mentioned) ? r.competitors_mentioned : [];\n    comps.forEach(comp => {\n      if (typeof comp === 'string' && comp.length > 0) {\n        competitorCounts[comp] = (competitorCounts[comp] || 0) + 1;\n      }\n    });\n  }\n});\nconst topCompetitorMentions = Object.values(competitorCounts).sort((a, b) => b - a)[0] || 0;\nconst competitiveScore = topCompetitorMentions > 0\n  ? Math.round(Math.min(1, totalMentioned / topCompetitorMentions) * 100)\n  : (totalMentioned > 0 ? 100 : 0);\n\n// === CONFIDENCE: sentiment & position only reliable with enough mentions ===\nconst confidence = Math.min(1, totalMentioned / 5);\n\n// === COMPOSITE SCORE ===\n// Mention Rate: 50% — the core metric\n// Position: 20% — scaled by confidence\n// Sentiment: 15% — scaled by confidence\n// Competitive: 15% — how you compare to top competitor\nconst finalScore = Math.min(100, Math.max(0, Math.round(\n  (mentionRate * 100) * 0.50 +\n  (positionScore * confidence) * 0.20 +\n  (sentimentScore * confidence) * 0.15 +\n  competitiveScore * 0.15\n)));\n\n// === GRADE ===\nlet grade;\nif (finalScore >= 75) grade = 'A';\nelse if (finalScore >= 55) grade = 'B';\nelse if (finalScore >= 35) grade = 'C';\nelse if (finalScore >= 15) grade = 'D';\nelse grade = 'F';\n\n// === PER QUERY-TYPE BREAKDOWN ===\nconst queryTypes = ['local_search', 'product_specific', 'service_search', 'comparison', 'recommendation', 'problem_solution', 'quality_focused', 'price_focused', 'delivery_focused', 'review_based'];\nconst typeBreakdown = {};\n\nfor (const queryType of queryTypes) {\n  const typeResults = allResults.filter(r => r.query_type === queryType);\n  const mentioned = typeResults.filter(r => r.mentions_business && r.mentions_business !== 'none').length;\n  const rate = typeResults.length > 0 ? Math.round((mentioned / typeResults.length) * 100) : 0;\n\n  typeBreakdown[queryType] = {\n    numar_interogari: typeResults.length,\n    mentionate: mentioned,\n    rata_mentionare: rate + '%'\n  };\n}\n\n// === ANALYTICS ===\nconst totalRecommended = allResults.filter(r => r.is_recommended === true).length;\n\nconst topCompetitors = Object.entries(competitorCounts)\n  .sort((a, b) => b[1] - a[1])\n  .slice(0, 10)\n  .map(([name, mentions]) => ({ nume: name, mentiuni: mentions }));\n\nconst avgPositionDisplay = positionedQueries.length > 0\n  ? Math.round(avgPosition * 10) / 10\n  : null;\n\nreturn [{\n  json: {\n    request_id: requestId,\n    business_id: businessId,\n    user_id: userId,\n    business_name: businessName,\n\n    surgical_score: finalScore,\n    grade: grade,\n    opportunity_score: 100 - finalScore,\n\n    dimensiuni: {\n      rata_mentionare: {\n        scor: Math.round(mentionRate * 100),\n        pondere: 0.50,\n        descriere: 'Procentul interogărilor în care AI-ul te menționează'\n      },\n      pozitie: {\n        scor: positionScore,\n        pondere: 0.20,\n        descriere: 'Poziția medie când ești menționat (1 = primul recomandat)'\n      },\n      sentiment: {\n        scor: sentimentScore,\n        pondere: 0.15,\n        descriere: 'Tonul mențiunilor: pozitiv, neutru sau negativ'\n      },\n      competitie: {\n        scor: competitiveScore,\n        pondere: 0.15,\n        descriere: 'Mențiunile tale vs. cel mai vizibil competitor'\n      }\n    },\n\n    detalii_per_tip: typeBreakdown,\n    top_competitori: topCompetitors,\n\n    total_interogari: totalQueries,\n    total_mentionate: totalMentioned,\n    rata_mentionare: Math.round(mentionRate * 100) + '%',\n    total_recomandate: totalRecommended,\n    pozitie_medie: avgPositionDisplay,\n\n    sentiment_pozitiv: positiveMentions,\n    sentiment_neutru: neutralMentions,\n    sentiment_negativ: negativeMentions\n  }\n}];\n"
+      },
+      "id": "9ece87f1-8bc8-4067-bd7c-d4cb20981eb3",
+      "name": "Cod: Calculare Scor Chirurgical",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1632,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "tableId": "surgical_results",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "request_id",
+              "fieldValue": "={{ $json.request_id }}"
+            },
+            {
+              "fieldId": "business_name",
+              "fieldValue": "={{ $json.business_name }}"
+            },
+            {
+              "fieldId": "business_id",
+              "fieldValue": "={{ $json.business_id }}"
+            },
+            {
+              "fieldId": "user_id",
+              "fieldValue": "={{ $json.user_id }}"
+            },
+            {
+              "fieldId": "surgical_score",
+              "fieldValue": "={{ $json.surgical_score }}"
+            },
+            {
+              "fieldId": "grade",
+              "fieldValue": "={{ $json.grade }}"
+            },
+            {
+              "fieldId": "category_breakdown",
+              "fieldValue": "={{ JSON.stringify($json.detalii_per_tip) }}"
+            },
+            {
+              "fieldId": "top_competitors",
+              "fieldValue": "={{ JSON.stringify($json.top_competitori) }}"
+            },
+            {
+              "fieldId": "total_mentioned",
+              "fieldValue": "={{ $json.total_mentionate }}"
+            },
+            {
+              "fieldId": "total_recommended",
+              "fieldValue": "={{ $json.total_recomandate }}"
+            }
+          ]
+        }
+      },
+      "id": "dd5c3875-aa89-4c83-979e-017f70e9fe8f",
+      "name": "Supabase: Inserare Rezultate Finale",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1808,
+        448
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "analytics_snapshots",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "business_id",
+              "fieldValue": "={{ $json.business_id }}"
+            },
+            {
+              "fieldId": "snapshot_date",
+              "fieldValue": "={{ new Date().toISOString().split('T')[0] }}"
+            },
+            {
+              "fieldId": "llm_provider",
+              "fieldValue": "chatgpt"
+            },
+            {
+              "fieldId": "surgical_score",
+              "fieldValue": "={{ $json.surgical_score }}"
+            },
+            {
+              "fieldId": "grade",
+              "fieldValue": "={{ $json.grade }}"
+            },
+            {
+              "fieldId": "visibility_percentage",
+              "fieldValue": "=={{ $json.total_interogari > 0 ? Math.round(($json.total_mentionate / $json.total_interogari) * 10000) / 100 : 0 }}\n"
+            },
+            {
+              "fieldId": "total_queries_tested",
+              "fieldValue": "=={{ $json.total_interogari || 50 }}\n"
+            },
+            {
+              "fieldId": "total_mentioned",
+              "fieldValue": "={{ $json.total_mentionate }}"
+            },
+            {
+              "fieldId": "total_recommended",
+              "fieldValue": "={{ $json.total_recomandate }}"
+            },
+            {
+              "fieldId": "positive_sentiment_count",
+              "fieldValue": "={{ $json.positive_sentiment_count }}"
+            },
+            {
+              "fieldId": "neutral_sentiment_count",
+              "fieldValue": "={{ $json.neutral_sentiment_count }}"
+            },
+            {
+              "fieldId": "negative_sentiment_count",
+              "fieldValue": "={{ $json.negative_sentiment_count }}"
+            },
+            {
+              "fieldId": "top_competitors",
+              "fieldValue": "={{ JSON.stringify($json.top_competitori) }}"
+            },
+            {
+              "fieldId": "request_id",
+              "fieldValue": "={{ $json.request_id }}"
+            }
+          ]
+        }
+      },
+      "id": "21a9515d-7b67-4d49-bf0a-58d94bef803a",
+      "name": "Supabase: Inserare Analytics Snapshot",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1968,
+        592
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "6Sy4UNiVvGXKvkRJ",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Update scan_runs → triggers Realtime on the frontend\ntry {\n  const scoreData = $('Cod: Calculare Scor Chirurgical').first().json;\n  await this.helpers.httpRequest({\n    method: 'PATCH',\n    url: `https://tjjuruhrrggxvuczvmxp.supabase.co/rest/v1/scan_runs?request_id=eq.${scoreData.request_id}`,\n    headers: {\n      'Content-Type': 'application/json',\n      'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRqanVydWhycmdneHZ1Y3p2bXhwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzA4MTYxNTQsImV4cCI6MjA4NjM5MjE1NH0.jWh_pvWhRSxtt4zwwl9yqZdAEK6s85Y0PcNVBb3CGZo',\n      'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRqanVydWhycmdneHZ1Y3p2bXhwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzA4MTYxNTQsImV4cCI6MjA4NjM5MjE1NH0.jWh_pvWhRSxtt4zwwl9yqZdAEK6s85Y0PcNVBb3CGZo',\n      'Prefer': 'return=minimal'\n    },\n    body: {\n      status: 'completed',\n      surgical_score: scoreData.surgical_score,\n      grade: scoreData.grade,\n      completed_at: new Date().toISOString()\n    },\n    json: true\n  });\n} catch (e) {\n  console.error('[n8n] scan_runs update failed:', e.message);\n}\n\nconst scoreData = $('Cod: Calculare Scor Chirurgical').first().json;\nconst validatedData = $('Cod: Validare Date Intrare').first().json;\n\nconst totalQ = scoreData.total_interogari || 50;\n\nconst payload = {\n  status: 'finalizat',\n  request_id: scoreData.request_id,\n  business_name: scoreData.business_name,\n  scor_chirurgical: scoreData.surgical_score,\n  nota: scoreData.grade,\n  detalii_per_tip: scoreData.detalii_per_tip,\n  top_competitori: scoreData.top_competitori,\n  sumar: {\n    total_interogari: totalQ,\n    total_mentionate: scoreData.total_mentionate,\n    total_recomandate: scoreData.total_recomandate,\n    rata_mentionare: scoreData.rata_mentionare,\n    rata_recomandare: totalQ > 0 ? Math.round((scoreData.total_recomandate / totalQ) * 1000) / 10 + '%' : '0%'\n  }\n};\n\nreturn [{\n  json: {\n    callback_url: validatedData.callback_url,\n    payload: payload\n  }\n}];\n"
+      },
+      "id": "5b3effbb-84f0-4ac5-ac48-d2b647f69a8a",
+      "name": "Cod: Pregătire Payload Callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2144,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "Generează 50 de interogări de căutare pentru această analiză de afacere acum. Returnează doar array-ul JSON, fără blocuri de cod markdown.",
+        "options": {
+          "systemMessage": "=Ești un expert în SEO și AEO (Answer Engine Optimization) specializat pe piața românească. Sarcina ta este să generezi exact 50 de interogări realiste de căutare în limba ROMÂNĂ pe care clienții potențiali le-ar introduce în motoarele de căutare AI (ChatGPT, Perplexity, Google AI Overview) când caută o afacere ca cea descrisă mai jos.\nInformații despre Afacere\n\nNumele Afacerii: {{ $('Cod: Validare Date Intrare').first().json.business_name }}\nNișă/Industrie: {{ $('Cod: Validare Date Intrare').first().json.niche }}\nWebsite: {{ $('Cod: Validare Date Intrare').first().json.website }}\nPiața Țintă: {{ $('Cod: Validare Date Intrare').first().json.target_market }}\nClient Ideal: {{ $('Cod: Validare Date Intrare').first().json.ideal_client }}\nCompetiție: {{ $('Cod: Validare Date Intrare').first().json.competition }}\n\nTipuri de Interogări (exact 5 interogări per tip):\n\nlocal_search (5) — Căutări locale (ex: \"unde găsesc X în [oraș]\", \"furnizor X [oraș]\", \"X aproape de [oraș]\")\nproduct_specific (5) — Interogări despre produse specifice (ex: \"am nevoie de X pentru [caz de utilizare]\", \"X profesional pentru [proiect]\")\nservice_search (5) — Căutări de servicii (ex: \"caut servicii de X\", \"cine oferă X în [oraș]\")\ncomparison (5) — Comparații între opțiuni (ex: \"cei mai buni furnizori X din [oraș]\", \"comparație X vs Y\")\nrecommendation (5) — Cereri de recomandări (ex: \"recomandare furnizor X\", \"cine e de încredere pentru X\")\nproblem_solution (5) — Probleme pe care afacerea le rezolvă (ex: \"am nevoie urgent de X\", \"soluție rapidă pentru [problemă]\")\nquality_focused (5) — Focusate pe calitate (ex: \"X premium [oraș]\", \"cel mai bun X [zonă]\")\nprice_focused (5) — Focusate pe preț (ex: \"X preț bun [oraș]\", \"oferte X [zonă]\")\ndelivery_focused (5) — Focusate pe livrare (ex: \"X cu livrare rapidă\", \"cine livrează X în [oraș]\")\nreview_based (5) — Bazate pe recenzii (ex: \"furnizor X cu recenzii bune\", \"X recomandat de clienți\")\n\nFormat de ieșire\nReturnează DOAR un array JSON valid cu exact 50 de obiecte. Fără markdown, fără explicații, doar JSON-ul:\n[\n{\"query_number\": 1, \"query_type\": \"local_search\", \"query_text\": \"unde găsesc [interogare relevantă]\"},\n{\"query_number\": 2, \"query_type\": \"local_search\", \"query_text\": \"...\"},\n...\n{\"query_number\": 50, \"query_type\": \"review_based\", \"query_text\": \"...\"}\n]\nCerințe critice\n\nExact 50 interogări total (interogările 1-5: local_search, 6-10: product_specific, 11-15: service_search, 16-20: comparison, 21-25: recommendation, 26-30: problem_solution, 31-35: quality_focused, 36-40: price_focused, 41-45: delivery_focused, 46-50: review_based)\nReturnează DOAR array-ul JSON — fără blocuri de cod markdown, fără explicații\nTOATE interogările trebuie să fie în limba ROMÂNĂ cu diacritice corecte (ă, â, î, ș, ț)\nFolosește interogări realiste și naturale pe care oamenii reali le-ar scrie\nVariază complexitatea: amestecă interogări scurte și lungi\nInclude interogări specifice locației folosind piața țintă\nReferă-te la termenii specifici nișei și industriei\nFă interogările progresiv mai specifice în cadrul fiecărui tip\nNU include numele afacerii în interogări — sunt întrebări generice ale clienților"
+        }
+      },
+      "id": "f4b12f17-4287-4bdb-95ba-edfc350541ef",
+      "name": "Agent AI: Generează 100 Interogări",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        208,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Fix: Deduplicate rows — the GetAll node runs once per input item from SplitInBatches\n// \"done\" output, producing N×N duplicate rows. Keep only unique queries by ID.\nconst seen = new Set();\nconst uniqueItems = $input.all().filter(item => {\n  const id = item.json.id;\n  if (seen.has(id)) return false;\n  seen.add(id);\n  return true;\n});\n\n// Get business data for computing missing scoring dimensions\nlet validatedData = {};\ntry {\n  validatedData = $('Cod: Validare Date Intrare').first().json || {};\n} catch (e) {\n  validatedData = {};\n}\n\nconst niche = (validatedData.niche || '').toLowerCase();\nconst nicheKeywords = niche\n  .split(/[,\\s]+/)\n  .filter(w => w.length > 3);\n\nconst competition = validatedData.competition || '';\nconst competitors = competition\n  .split(',')\n  .map(c => c.trim().toLowerCase())\n  .filter(c => c.length > 0);\n\nreturn uniqueItems.map(item => {\n  const response = (item.json.llm_response || '').toLowerCase();\n  const wordCount = response.split(/\\s+/).filter(w => w.length > 0).length;\n\n  // Fix: Compute niche_relevance — how relevant is the AI response to the business's niche?\n  // This feeds the \"Niche Authority\" dimension (15% of composite score).\n  let nicheRelevance = 0;\n  if (nicheKeywords.length > 0 && response.length > 0) {\n    const nicheHits = nicheKeywords.filter(kw => response.includes(kw)).length;\n    nicheRelevance = Math.min(1, nicheHits / Math.max(nicheKeywords.length * 0.3, 1));\n  } else if (response.length > 100) {\n    nicheRelevance = 0.3; // Default for non-empty responses with no niche keywords\n  }\n\n  // Fix: Compute response_quality — is this a detailed, well-structured response?\n  // This feeds the \"Response Quality\" dimension (10% of composite score).\n  let responseQuality = 0;\n  if (response.length > 0) {\n    const hasLists = response.includes('\\n-') || response.includes('\\n*') || /\\d+\\.\\s/.test(response);\n    const hasBoldSections = (response.match(/\\*\\*/g) || []).length >= 2;\n    responseQuality = Math.min(1,\n      (wordCount > 100 ? 0.3 : wordCount / 333) +\n      (hasLists ? 0.25 : 0) +\n      (hasBoldSections ? 0.2 : 0) +\n      (wordCount > 200 ? 0.25 : 0)\n    );\n  }\n\n  // Fix: Compute is_recommended — does the response recommend the business?\n  const isRecommended = item.json.mentions_business !== 'none' &&\n    (item.json.sentiment === 'positive' ||\n     (item.json.position_rank > 0 && item.json.position_rank <= 3));\n\n  // Fix: Re-detect competitors_mentioned from llm_response\n  // (this field was computed in the analysis node but not saved to DB)\n  const competitorsMentioned = competitors.filter(comp => response.includes(comp));\n\n  return {\n    json: {\n      id: item.json.id,\n      request_id: item.json.request_id,\n      query_number: item.json.query_number,\n      query_type: item.json.query_type,\n      query_text: item.json.query_text,\n      mentions_business: item.json.mentions_business,\n      sentiment: item.json.sentiment,\n      position_rank: item.json.position_rank,\n      surgical_score_contribution: item.json.surgical_score_contribution,\n      competitors_mentioned: competitorsMentioned,\n      niche_relevance: nicheRelevance,\n      response_quality: responseQuality,\n      is_recommended: isRecommended\n    }\n  };\n});\n"
+      },
+      "id": "83e7667b-e9ad-4dc0-9808-133b936143b4",
+      "name": "Cod: Curățare Date (fără llm_response)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        448
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook: Primire Cerere Analiză": {
+      "main": [
+        [
+          {
+            "node": "Cod: Validare Date Intrare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cod: Validare Date Intrare": {
+      "main": [
+        [
+          {
+            "node": "IF: Date Valide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Date Valide": {
+      "main": [
+        [
+          {
+            "node": "Răspuns Webhook: 202 Acceptat",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Agent AI: Generează 100 Interogări",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Răspuns Webhook: Eroare 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Model Chat OpenAI": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agent AI: Generează 100 Interogări",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cod: Parsare și Validare Interogări": {
+      "main": [
+        [
+          {
+            "node": "Supabase: Inserare Interogări",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase: Inserare Interogări": {
+      "main": [
+        [
+          {
+            "node": "Împărțire în Loturi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Împărțire în Loturi": {
+      "main": [
+        [
+          {
+            "node": "Supabase: Obținere Toate Rezultatele",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Așteptare: Limită Rată",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Așteptare: Limită Rată": {
+      "main": [
+        [
+          {
+            "node": "OpenAI: Testare cu Web Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cod: Analiză Răspuns": {
+      "main": [
+        [
+          {
+            "node": "Supabase: Actualizare Rezultat Interogare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase: Actualizare Rezultat Interogare": {
+      "main": [
+        [
+          {
+            "node": "Împărțire în Loturi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase: Obținere Toate Rezultatele": {
+      "main": [
+        [
+          {
+            "node": "Cod: Curățare Date (fără llm_response)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cod: Curățare Date (fără llm_response)": {
+      "main": [
+        [
+          {
+            "node": "Cod: Calculare Scor Chirurgical",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cod: Calculare Scor Chirurgical": {
+      "main": [
+        [
+          {
+            "node": "Supabase: Inserare Rezultate Finale",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase: Inserare Rezultate Finale": {
+      "main": [
+        [
+          {
+            "node": "Supabase: Inserare Analytics Snapshot",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Cod: Pregătire Payload Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent AI: Generează 100 Interogări": {
+      "main": [
+        [
+          {
+            "node": "Cod: Parsare și Validare Interogări",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI: Testare cu Web Search": {
+      "main": [
+        [
+          {
+            "node": "Cod: Analiză Răspuns",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "1851b41f-9a16-4255-bc6a-3d7aed677f79",
+  "meta": {
+    "instanceId": "50b4a610bca4ef7aa9a36727ac187768d79c4208a42cf5a4d0ac15035a520fee"
+  },
+  "id": "O70vOpGZpWJlHuOIhNN_f",
+  "tags": []
+}
